@@ -41,6 +41,18 @@ TEXTS = {
 }
 
 
+# Measured in the real window: the build machine has nobody to look at it.
+LAYOUT = """(() => {
+  const box = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); };
+  const main = document.querySelector("main");
+  return {
+    window: [innerWidth, innerHeight], side: box("aside"), card: box(".card"), picture: box(".card img"),
+    button: getComputedStyle(document.querySelector("#add .primary")).backgroundColor,
+    overflows: main.scrollWidth > main.clientWidth || document.body.scrollWidth > innerWidth,
+  };
+})()"""
+
+
 def setup_logging() -> None:
     handler = logging.handlers.RotatingFileHandler(
         data_dir() / "log.txt", maxBytes=500_000, backupCount=1, encoding="utf-8"
@@ -144,6 +156,7 @@ def selftest(video: str, folder: str, url: str = "") -> int:
             report["cards"] = window.evaluate_js(
                 "[...document.querySelectorAll('.card img')].filter(i => i.naturalWidth > 0).length"
             )
+            report["layout"] = window.evaluate_js(LAYOUT)
             subprocess.run(["screencapture", "-x", str(Path(folder) / "screen.png")], check=False)
         finally:
             window.destroy()
@@ -157,5 +170,6 @@ def selftest(video: str, folder: str, url: str = "") -> int:
         and report["ocr"]
         and report.get("window")
         and report.get("cards") == report["slides"]
+        and not report["layout"]["overflows"]
     )
     return 0 if good else 1

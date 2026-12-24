@@ -330,7 +330,7 @@ class Manager:
             return False
 
     def _find_slides(self, job: Job) -> None:
-        job.status, job.progress = "analyzing", 0.0
+        job.status, job.progress, job.speed = "analyzing", 0.0, None
         job.info = probe(job.path)
         job.duration = job.info.duration
 
