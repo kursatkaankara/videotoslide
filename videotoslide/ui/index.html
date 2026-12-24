@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VideoToSlide</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside>
+  <form id="add">
+    <label for="links">Video bağlantıları</label>
+    <textarea id="links" rows="3" spellcheck="false" placeholder="https://www.youtube.com/watch?v=…&#10;Her satıra bir bağlantı ya da oynatma listesi"></textarea>
+    <button class="primary" type="submit">Slaytları çıkar</button>
+    <button class="plain" type="button" id="add-files">Bilgisayardan video seç…</button>
+  </form>
+  <ol id="jobs" aria-label="Videolar"></ol>
+  <footer>
+    <a id="update" class="update" target="_blank" rel="noopener" hidden></a>
+    <button class="plain" type="button" id="open-settings">Ayarlar</button>
+    <span id="version"></span>
+  </footer>
+</aside>
+
+<main>
+  <section id="welcome">
+    <h1>Ders videosundan slayt PDF'i</h1>
+    <p>Sol üste YouTube bağlantısını yapıştır. Video indirilir, içindeki slaytlar bulunur ve tek bir PDF olarak kaydedilir.</p>
+    <p>Madde madde açılan slaytların son hali alınır, tekrarlar atılır. İstemediğin sayfaları sonradan çıkarabilirsin.</p>
+  </section>
+
+  <section id="work" hidden>
+    <header>
+      <div class="heading">
+        <h1 id="title"></h1>
+        <p id="meta"></p>
+      </div>
+      <div class="actions">
+        <button type="button" id="reveal">Finder'da göster</button>
+        <button type="button" id="open-pdf">PDF'i aç</button>
+        <button type="button" id="save" class="primary">PDF'i güncelle</button>
+        <button type="button" id="retry" class="primary">Yeniden dene</button>
+        <button type="button" id="cancel">Durdur</button>
+      </div>
+    </header>
+    <p id="error" class="notice bad" role="alert" hidden></p>
+    <p id="slide-links" class="notice" hidden></p>
+    <div id="running" hidden>
+      <p id="stage"></p>
+      <progress id="bar" max="1"></progress>
+      <p id="detail"></p>
+    </div>
+    <div id="tools" class="tools" hidden>
+      <button type="button" id="crop">Kırp</button>
+      <form id="frame">
+        <input id="frame-time" inputmode="numeric" placeholder="12:34" aria-label="Eklenecek karenin zamanı" size="7">
+        <button type="submit">Bu andaki kareyi ekle</button>
+      </form>
+      <button type="button" id="again" title="Ayarlar'daki slayt ayırma seçenekleriyle baştan arar">Slaytları yeniden bul</button>
+      <span class="gap"></span>
+      <button type="button" class="plain" id="all">Tümünü seç</button>
+      <button type="button" class="plain" id="none">Hiçbirini seçme</button>
+    </div>
+    <ol id="grid" aria-label="Slaytlar"></ol>
+  </section>
+</main>
+
+<dialog id="viewer" aria-label="Slayt">
+  <img id="viewer-image" alt="">
+  <div class="bar">
+    <button type="button" id="prev">Önceki</button>
+    <button type="button" id="next">Sonraki</button>
+    <span id="viewer-info"></span>
+    <span class="gap"></span>
+    <a id="viewer-time" target="_blank" rel="noopener">Videoda aç</a>
+    <button type="button" id="viewer-toggle"></button>
+    <button type="button" data-close>Kapat</button>
+  </div>
+</dialog>
+
+<dialog id="cropper" aria-label="Kırpma">
+  <div class="stage">
+    <img id="crop-image" alt="" draggable="false">
+    <svg id="crop-shape" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
+      <path fill-rule="evenodd"></path>
+      <polygon></polygon>
+    </svg>
+    <button type="button" class="handle" aria-label="Sol üst köşe"></button>
+    <button type="button" class="handle" aria-label="Sağ üst köşe"></button>
+    <button type="button" class="handle" aria-label="Sağ alt köşe"></button>
+    <button type="button" class="handle" aria-label="Sol alt köşe"></button>
+  </div>
+  <div class="bar">
+    <label><input type="checkbox" id="crop-free"> Köşeleri ayrı ayrı taşı (eğik çekimi düzeltir)</label>
+    <span class="gap"></span>
+    <button type="button" id="crop-reset">Tüm kare</button>
+    <button type="button" data-close>Vazgeç</button>
+    <button type="button" class="primary" id="crop-apply">Tüm slaytlara uygula</button>
+  </div>
+</dialog>
+
+<dialog id="settings" aria-labelledby="settings-title">
+  <h2 id="settings-title">Ayarlar</h2>
+  <div class="field">
+    <span class="name">PDF klasörü</span>
+    <span id="folder" class="path"></span>
+    <button type="button" id="pick-folder">Değiştir…</button>
+  </div>
+  <div class="field">
+    <label class="name" for="max_height">Görüntü kalitesi</label>
+    <select id="max_height" data-setting>
+      <option value="720">720p, hızlı indirme</option>
+      <option value="1080">1080p</option>
+      <option value="1440">1440p</option>
+      <option value="2160">4K, büyük dosya</option>
+    </select>
+  </div>
+  <div class="field">
+    <label class="name" for="sensitivity">Slayt ayırma</label>
+    <select id="sensitivity" data-setting>
+      <option value="0">Az: küçük farkları birleştir</option>
+      <option value="1">Normal</option>
+      <option value="2">Çok: küçük farkları ayrı sayfa yap</option>
+    </select>
+  </div>
+  <div class="field">
+    <span class="name">Açılan maddeler</span>
+    <label><input type="checkbox" id="keep_builds" data-setting> Her adımı ayrı sayfa yap</label>
+  </div>
+  <div class="field" id="searchable-field">
+    <span class="name">Metin tanıma</span>
+    <label><input type="checkbox" id="searchable" data-setting> PDF'te metin aranabilsin ve kopyalanabilsin</label>
+  </div>
+  <div class="field">
+    <label class="name" for="cookies">Tarayıcı oturumu</label>
+    <select id="cookies" data-setting>
+      <option value="">Kullanma</option>
+      <option value="chrome">Chrome</option>
+      <option value="safari">Safari</option>
+      <option value="firefox">Firefox</option>
+      <option value="edge">Edge</option>
+      <option value="brave">Brave</option>
+    </select>
+    <p class="hint">Yalnızca özel, yaş sınırlı ya da doğrulama isteyen videolar için gerekir. Safari için macOS'ta Tam Disk Erişimi izni ister.</p>
+  </div>
+  <div class="bar"><span class="gap"></span><button type="button" class="primary" data-close>Tamam</button></div>
+</dialog>
+
+<p id="toast" role="status"></p>
+<script src="app.js"></script>
+</body>
+</html>

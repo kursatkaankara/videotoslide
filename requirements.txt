@@ -1,0 +1,11 @@
+# yt-dlp is not pinned on purpose: every release ships the newest one.
+yt-dlp[default]
+deno>=2.9
+imageio-ffmpeg==0.8.2
+numpy==2.5.5
+# 4.11 is the last OpenCV with macOS 13 wheels for both Apple silicon and Intel.
+opencv-python-headless==4.11.0.86
+reportlab==5.2.0
+pywebview==6.2.1
+certifi
+pyobjc-framework-Vision==13.1; sys_platform == "darwin"
