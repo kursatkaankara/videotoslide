@@ -99,6 +99,14 @@ def lookup(url: str, cookies: str = "") -> dict:
     return info
 
 
+def stream_choice(max_height: int) -> dict:
+    """Picture only, and VP9 if possible: it keeps slide text sharp in fewer bytes.
+
+    AV1 comes last because the bundled ffmpeg decodes it slowly.
+    """
+    return {"format": "bv*/b", "format_sort": [f"res:{max_height}", "vcodec:vp9"]}
+
+
 def download(
     url: str,
     folder: Path,
@@ -119,9 +127,7 @@ def download(
             progress(Progress(min(1.0, done / total) if total else None, d.get("speed")))
 
     params = _params(cookies) | {
-        "format": "bv*/b",
-        # VP9 keeps slide text sharp in fewer bytes; the bundled ffmpeg is slow at AV1.
-        "format_sort": [f"res:{max_height}", "vcodec:vp9"],
+        **stream_choice(max_height),
         "outtmpl": str(folder / "video.%(ext)s"),
         "progress_hooks": [hook],
         "concurrent_fragment_downloads": 4,

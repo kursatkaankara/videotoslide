@@ -52,6 +52,33 @@ def test_errors_are_explained(error, part, retry):
     assert failed.retry is retry
 
 
+@pytest.mark.parametrize(
+    ("height", "available", "want"),
+    [
+        (1080, None, "vp9-1080"),
+        (720, None, "vp9-720"),
+        (2160, None, "vp9-2160"),
+        (1080, ("avc-1080", "av1-1080", "avc-720"), "avc-1080"),
+        (1080, ("sound", "both-360"), "both-360"),
+        (1080, ("sound", "av1-1080", "both-360"), "av1-1080"),
+    ],
+)
+def test_picks_the_right_stream(height, available, want):
+    codecs = {"vp9": "vp9", "avc": "avc1.640028", "av1": "av01.0.08M.08"}
+    formats = [{"format_id": "sound", "vcodec": "none", "acodec": "opus", "ext": "webm", "tbr": 130}]
+    formats += [{"format_id": "both-360", "vcodec": "avc1.42001E", "acodec": "mp4a.40.2", "height": 360, "width": 640,
+                 "ext": "mp4", "tbr": 500}]  # fmt: skip
+    for name, codec in codecs.items():
+        for h in (360, 720, 1080, 2160):
+            if name != "avc" or h <= 1080:
+                formats.append({"format_id": f"{name}-{h}", "vcodec": codec, "acodec": "none", "height": h,
+                                "width": h * 16 // 9, "ext": "mp4", "tbr": h, "fps": 30})  # fmt: skip
+    chosen = [f | {"url": "https://x/y"} for f in formats if available is None or f["format_id"] in available]
+    with engine.load().YoutubeDL({"quiet": True, "simulate": True, **youtube.stream_choice(height)}) as ydl:
+        info = ydl.process_ie_result({"id": "a", "title": "a", "extractor": "x", "formats": chosen}, download=False)
+    assert info["format_id"] == want
+
+
 def test_downloads_with_the_real_yt_dlp(lecture_file, tmp_path):
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *args):

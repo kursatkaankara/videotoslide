@@ -16,12 +16,12 @@ env:
 
 jobs:
   build:
+    name: ${{ matrix.task }} (${{ matrix.arch }})
     strategy:
       matrix:
-        include:
-          - { runner: macos-15, arch: arm64 }
-          - { runner: macos-15-intel, arch: x86_64 }
-    runs-on: ${{ matrix.runner }}
+        task: [test, build]
+        arch: [arm64, x86_64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -40,14 +40,17 @@ jobs:
             "$(grep ^numpy requirements.txt)"
 
       - name: Test
+        if: matrix.task == 'test'
         run: python -m pytest -q -n 3
 
       - name: Build
+        if: matrix.task == 'build'
         run: |
           sed -i '' "s/^__version__ = .*/__version__ = \"$VERSION\"/" videotoslide/__init__.py
           packaging/build.sh
 
       - name: Try the packaged app
+        if: matrix.task == 'build'
         run: |
           mkdir -p selftest
           PYTHONPATH=.:tests python -c "from synth import standard_lecture; standard_lecture('side', True).write('selftest/Ders.mp4')"
@@ -59,13 +62,14 @@ jobs:
           exit "${failed:-0}"
 
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && matrix.task == 'build'
         with:
           name: selftest-${{ matrix.arch }}
           path: selftest
           if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v7
+        if: matrix.task == 'build'
         with:
           name: dmg-${{ matrix.arch }}
           path: dist/*.dmg

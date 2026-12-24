@@ -245,7 +245,11 @@ class Manager:
         except Cancelled:
             # Stopping while saving keeps the slides that were already found.
             job.status = "done" if job.slides else "cancelled"
-        except (UserError, VideoError, youtube.DownloadFailed) as e:
+        except VideoError as e:
+            job.status, job.error = "error", str(e)
+            if job.url:
+                job.path = ""  # a broken download; fetch it again on retry
+        except (UserError, youtube.DownloadFailed) as e:
             job.status, job.error = "error", str(e)
         except PermissionError:
             job.status = "error"

@@ -22,7 +22,8 @@ VERSION="$VERSION" python -m PyInstaller --noconfirm --log-level WARN packaging/
 echo "== every binary must run on macOS $MIN_MACOS"
 too_new=0
 while IFS= read -r file; do
-  minos=$(vtool -show-build "$file" 2>/dev/null | awk '
+  # vtool fails on files that are not Mach-O, such as scripts; those have no limit.
+  minos=$({ vtool -show-build "$file" 2>/dev/null || true; } | awk '
     $1 == "cmd" {old = ($2 ~ /VERSION_MIN/)}
     $1 == "minos" || (old && $1 == "version") {print $2}' | sort -V | tail -1)
   if [ -n "$minos" ] && [ "$(printf '%s\n' "$minos" "$MIN_MACOS" | sort -V | tail -1)" != "$MIN_MACOS" ]; then
