@@ -33,8 +33,10 @@ CELL_DIFF = 10  # gray levels a cell must move to count as changed
 BLOCK = 4  # cells per side of an activity block
 ACTIVE_RATE = 0.25  # share of samples in which a "moving" block changes
 ACTIVE_WINDOW = 20.0  # seconds, each side
+SCENE_CHANGE = 0.5  # share of the picture that changes when the whole scene does
 MIN_CELLS = 6  # changed cells that make a new stretch
-PICKS = 7  # samples combined into a clean picture of a slide
+LITTLE = 0.004  # share of the picture; less than this does not count as own content
+PICKS = 5  # samples combined into a clean picture of a slide
 
 
 @dataclass(frozen=True)
@@ -63,19 +65,26 @@ class _Stretch:
     picks: list[int]
     mask: np.ndarray  # True where the picture must be ignored, mid resolution
     image: np.ndarray  # mid resolution, gray
-    edges: np.ndarray = field(init=False)
+    backdrop: np.ndarray | None = None  # what most slides share: template, texture, logo
     is_slide: bool = True
+    edges: np.ndarray = field(init=False)
+    own: np.ndarray = field(init=False)  # edges that are not part of the backdrop
 
     def __post_init__(self) -> None:
         self.edges = _content(self.image) & ~self.mask
+        self.own = self.edges
+        if self.backdrop is not None:
+            self.own = self.edges & (cv2.absdiff(self.image, self.backdrop) > 14)
 
     @functools.cached_property
     def thumb(self) -> _Stretch:
         """A quarter-size copy, for ruling out most comparisons cheaply."""
         size = (self.image.shape[1] // 4, self.image.shape[0] // 4)
         mask = cv2.resize(self.mask.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST) > 0
-        image = cv2.resize(self.image, size, interpolation=cv2.INTER_AREA)
-        return _Stretch(self.first, self.last, self.picks, mask, image)
+        image, backdrop = (
+            None if i is None else cv2.resize(i, size, interpolation=cv2.INTER_AREA) for i in (self.image, self.backdrop)
+        )
+        return _Stretch(self.first, self.last, self.picks, mask, image, backdrop)
 
 
 class _FrameStore:
@@ -138,12 +147,14 @@ def detect(
         spans = _split_drift(frames, masks, _cut(frames, masks, step), step)
         progress(0.93)
 
+        backdrop = _backdrop(masks, store, spans)
+
         def stretches() -> Iterator[_Stretch]:
             for n, (first, last) in enumerate(spans):
                 if cancelled():
                     raise Cancelled
                 progress(0.93 + 0.06 * n / len(spans))
-                yield _stretch(frames, masks, store, mid, first, last)
+                yield _stretch(frames, masks, store, backdrop, first, last)
 
         kept, clean = _merge(stretches(), options)
         if clean < 0.1:
@@ -165,21 +176,30 @@ def detect(
 
 
 def _activity_masks(frames: np.ndarray, step: float) -> np.ndarray:
-    """For every sample, the blocks that keep moving around that time."""
+    """For every sample, the blocks that keep moving around that time.
+
+    Only samples of the same scene count: a lecturer who filled the frame a
+    moment ago must not hide what happens on the slide that follows.
+    """
     n, h, w = frames.shape
     bh, bw = -(-h // BLOCK), -(-w // BLOCK)
     changed = np.zeros((n, bh, bw), np.uint8)
+    scene = np.zeros(n, np.int32)
     pad = ((0, bh * BLOCK - h), (0, bw * BLOCK - w))
     for i in range(1, n):
         cells = cv2.absdiff(frames[i], frames[i - 1]) > CELL_DIFF
-        changed[i] = np.pad(cells, pad).reshape(bh, BLOCK, bw, BLOCK).any(axis=(1, 3))
+        new_scene = np.count_nonzero(cells) > SCENE_CHANGE * h * w
+        scene[i] = scene[i - 1] + new_scene
+        if not new_scene:
+            changed[i] = np.pad(cells, pad).reshape(bh, BLOCK, bw, BLOCK).any(axis=(1, 3))
 
     half = max(1, round(ACTIVE_WINDOW / step))
     total = np.zeros((n + 1, bh, bw), np.int32)
     np.cumsum(changed, axis=0, out=total[1:])
     masks = np.zeros((n, bh, bw), bool)
+    starts, ends = np.searchsorted(scene, scene), np.searchsorted(scene, scene, "right")
     for i in range(n):
-        lo, hi = max(0, i - half), min(n, i + half + 1)
+        lo, hi = max(starts[i], i - half), min(ends[i], i + half + 1)
         rate = (total[hi] - total[lo]) / (hi - lo)
         masks[i] = _fill_boxes(rate > ACTIVE_RATE)
     return masks
@@ -291,13 +311,23 @@ def _pick(frames: np.ndarray, mask: np.ndarray, first: int, last: int) -> list[i
     return [same[k] for k in np.linspace(0, len(same) - 1, take).round().astype(int)]
 
 
+def _backdrop(masks: np.ndarray, store: _FrameStore, spans: list[tuple[int, int]]) -> np.ndarray | None:
+    """The picture that the slides have in common, or None with too few to tell."""
+    still = [last for _, last in spans if masks[last].mean() < 0.15]
+    if len(still) < 3:
+        return None
+    take = np.linspace(0, len(still) - 1, min(31, len(still))).round().astype(int)
+    return store.median([still[i] for i in take])
+
+
 def _stretch(
-    frames: np.ndarray, masks: np.ndarray, store: _FrameStore, mid: tuple[int, int], first: int, last: int
+    frames: np.ndarray, masks: np.ndarray, store: _FrameStore, backdrop: np.ndarray | None, first: int, last: int
 ) -> _Stretch:
     picks = _pick(frames, masks[last], first, last)
     cells = _cells(masks[picks].any(axis=0), frames.shape[1:]).astype(np.uint8)
-    mask = cv2.resize(cells, mid, interpolation=cv2.INTER_NEAREST) > 0
-    out = _Stretch(first, last, picks, mask, store.median(picks))
+    image = store.median(picks)
+    mask = cv2.resize(cells, image.shape[::-1], interpolation=cv2.INTER_NEAREST) > 0
+    out = _Stretch(first, last, picks, mask, image, backdrop)
     out.is_slide = looks_like_slide(out.image, mask)
     return out
 
@@ -322,6 +352,9 @@ def contained(a: _Stretch, b: _Stretch) -> float:
 
     Local correlation, weighted to a's own strokes, so that new text next to old
     text does not matter, and neither does text that was dimmed or recolored.
+    Only a's own content counts, against its own amount: on a textured background
+    or a busy template, different text would otherwise look like a small change, and
+    a banner that covers the channel's logo for a while would look like a big one.
     """
     ignore = a.mask | b.mask
     points = a.edges & ~ignore
@@ -341,11 +374,18 @@ def contained(a: _Stretch, b: _Stretch) -> float:
     cov = mean(w * fa * fb) / sw - ma * mb
     corr = np.abs(cov) / np.sqrt(np.maximum(va * vb, 1.0))
     alive = (corr > 0.6) & (vb > 6)
-    return float(np.count_nonzero(alive & points)) / total
-
-
-def _amount(s: _Stretch) -> int:
-    return int(np.count_nonzero(s.edges))
+    lost = points & ~alive
+    # Noise loses a stroke here and there; content that is gone is gone as a whole.
+    near = (31, 31)
+    kept = cv2.boxFilter((points & alive).astype(np.float32), -1, near, normalize=False)
+    there = cv2.boxFilter(points.astype(np.float32), -1, near, normalize=False)
+    gone = lost & (kept < 0.6 * there)
+    own = a.own & ~ignore
+    amount, little = int(np.count_nonzero(own)), int(LITTLE * a.image.size)
+    if amount >= little:
+        return 1 - np.count_nonzero(gone & own) / amount
+    # Next to nothing of its own: this may be the slide that the backdrop shows.
+    return max(0.0, 1 - np.count_nonzero(gone) / min(total, little))
 
 
 def _merge(stretches: Iterator[_Stretch], options: Options) -> tuple[list[_Stretch], float]:
@@ -356,16 +396,12 @@ def _merge(stretches: Iterator[_Stretch], options: Options) -> tuple[list[_Stret
     for s in stretches:
         total += s.last - s.first + 1
         clean += (s.last - s.first + 1) * s.is_slide
-        if s.is_slide and _amount(s) < 150:
+        if s.is_slide and np.count_nonzero(s.edges) < 150:
             continue  # blank or faded-out screen
         last = kept[-1] if kept else None
         if last is None:
             kept.append(s)
-        elif not s.is_slide:
-            # One picture per run of speaker shots is plenty.
-            if last.is_slide:
-                kept.append(s)
-        elif last.is_slide:
+        elif s.is_slide and last.is_slide:
             forward, back = contained(last, s), contained(s, last)
             if forward >= keep and (back >= keep or not options.keep_builds):
                 s.first = last.first
@@ -383,7 +419,11 @@ def _drop_repeats(stretches: list[_Stretch], options: Options) -> list[_Stretch]
     keep = options.keep_ratio
     out: list[_Stretch] = []
     for s in stretches:
-        if s.is_slide:
+        if not s.is_slide:
+            # One picture of each camera angle is plenty.
+            if not any(contained(s.thumb, o.thumb) > 0.5 for o in out if not o.is_slide):
+                out.append(s)
+        else:
             for i, old in enumerate(out):
                 if not old.is_slide:
                     continue
@@ -392,14 +432,12 @@ def _drop_repeats(stretches: list[_Stretch], options: Options) -> list[_Stretch]
                 back, forward = contained(s, old), contained(old, s)
                 if back >= keep and (forward >= keep or not options.keep_builds):
                     break  # nothing new on it
-                if forward >= keep and not options.keep_builds and _amount(old) > 0.5 * _amount(s):
+                if forward >= keep and not options.keep_builds and np.count_nonzero(old.own) > 0.5 * np.count_nonzero(s.own):
                     s.first, s.last = old.first, old.last
                     out[i] = s  # the slide came back with more on it
                     break
             else:
                 out.append(s)
-        else:
-            out.append(s)
     return out
 
 
@@ -407,8 +445,16 @@ def _drop_repeats(stretches: list[_Stretch], options: Options) -> list[_Stretch]
 
 
 def looks_like_slide(image: np.ndarray, mask: np.ndarray) -> bool:
-    """Slides have a plain background and crisp strokes; camera shots do not."""
-    if mask.mean() > 0.6:
+    """Tell slides from camera shots.
+
+    A picture that holds perfectly still is a slide, whatever is on it. Next to
+    something that moves, the rest has to look drawn: a plain background or
+    crisp strokes, which camera pictures do not have.
+    """
+    moving = mask.mean()
+    if moving < 0.15:
+        return True
+    if moving > 0.6:
         return False
     seen = ~mask
     hist = np.bincount(image[seen], minlength=256) / np.count_nonzero(seen)
