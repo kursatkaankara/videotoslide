@@ -121,7 +121,7 @@ class Api:
         open_path(self._job(body).pdf_path, bool(body.get("reveal")))
 
     def do_settings(self, body: dict) -> None:
-        self.manager.settings.change(body)
+        self.manager.change_settings(body)
 
     def do_pick_folder(self, body: dict) -> None:
         if folder := self.native.pick_folder():
@@ -190,8 +190,8 @@ def serve(api: Api) -> tuple[ThreadingHTTPServer, str]:
         def _get(self, route: str) -> None:
             if m := re.fullmatch(r"state/(\d*)", route):
                 self._json(api.state(int(m[1]) if m[1] else None))
-            elif m := re.fullmatch(r"picture/(\d+)/(\d+)/(thumb|full|raw)", route):
-                data = api.manager.picture(api.manager.get(int(m[1])), int(m[2]), m[3])
+            elif m := re.fullmatch(r"picture/(\d+)/(\d+)/(thumb|full|raw)(/covered)?", route):
+                data = api.manager.picture(api.manager.get(int(m[1])), int(m[2]), m[3], bool(m[4]))
                 # The page adds ?v=<crop> to the address, so a picture never changes.
                 self._send(200, data, "image/jpeg", "private, max-age=86400")
             else:

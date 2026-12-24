@@ -18,7 +18,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import engine, pdf, youtube
+from . import engine, pdf, speaker, youtube
 from .detector import Options, detect, median_image
 from .paths import cache_dir
 from .settings import Settings
@@ -39,6 +39,7 @@ class SlideItem:
     is_slide: bool
     selected: bool
     manual: bool = False
+    speakers: list[speaker.Box] = field(default_factory=list)  # windows that show the lecturer
 
 
 @dataclass(eq=False)
@@ -150,6 +151,16 @@ class Manager:
 
     # --- actions from the window ---
 
+    def change_settings(self, values: dict) -> None:
+        before = self.settings.hide_speaker
+        self.settings.change(values)
+        if self.settings.hide_speaker == before:
+            return
+        for job in self.jobs:
+            with job.lock:
+                if any(s.selected and s.speakers for s in job.slides):
+                    job.dirty = True
+
     def cancel(self, job: Job) -> None:
         job.cancel.set()
         if job.status == "queued":
@@ -195,7 +206,9 @@ class Manager:
         if image is None:
             raise UserError("Bu andaki kare okunamadı.")
         with job.lock:
-            item = SlideItem(next(job.slide_ids), seconds, True, True, manual=True)
+            before = [s for s in job.slides if s.is_slide and not s.manual and s.time <= seconds]
+            speakers = before[-1].speakers if before else []
+            item = SlideItem(next(job.slide_ids), seconds, True, True, manual=True, speakers=speakers)
             _save(job.slide_file(item.id), image)
             job.slides = sorted([*job.slides, item], key=lambda s: s.time)
             job.dirty = True
@@ -212,10 +225,13 @@ class Manager:
             job.status, job.progress, job.error = "saving", 0.0, ""
         threading.Thread(target=self._guard, args=(job, self._save_pdf), daemon=True).start()
 
-    def picture(self, job: Job, slide_id: int, kind: str) -> bytes:
-        image = cv2.imread(str(job.slide_file(job.slide(slide_id).id)))
+    def picture(self, job: Job, slide_id: int, kind: str, covered: bool = False) -> bytes:
+        item = job.slide(slide_id)
+        image = cv2.imread(str(job.slide_file(item.id)))
         if image is None:
             raise UserError("Slayt görüntüsü bulunamadı.")
+        if covered:
+            image = speaker.cover(image, item.speakers)
         if kind != "raw":
             image = pdf.crop(image, job.crop)
         if kind == "thumb" and image.shape[1] > 560:
@@ -350,7 +366,9 @@ class Manager:
             frames = [f for f in frames if f is not None]
             if not frames:
                 return None
-            item = SlideItem(next(job.slide_ids), slide.start, slide.is_slide, slide.is_slide)
+            item = SlideItem(
+                next(job.slide_ids), slide.start, slide.is_slide, slide.is_slide, speakers=slide.speakers
+            )
             image = median_image(frames)
             _save(job.slide_file(item.id), image)
             job.progress = next(done) / len(found)
@@ -371,6 +389,7 @@ class Manager:
         with job.lock:
             chosen = [s for s in job.slides if s.selected]
             quad = job.crop
+            covered = self.settings.hide_speaker
             job.dirty = False
         target = self._target(job)
 
@@ -380,6 +399,8 @@ class Manager:
                     raise Cancelled
                 job.progress = n / len(chosen)
                 image = cv2.imread(str(job.slide_file(item.id)))
+                if covered:
+                    image = speaker.cover(image, item.speakers)
                 yield f"{n + 1}. slayt · {clock(item.time)}", pdf.crop(image, quad)
 
         try:

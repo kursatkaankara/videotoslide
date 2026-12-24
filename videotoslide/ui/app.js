@@ -86,7 +86,8 @@ const tilde = (path) => (path.startsWith(`${state.home}/`) ? `~${path.slice(stat
 
 const picture = (slide, kind) => {
   const crop = kind === "raw" ? "" : (job()?.crop || []).flat().map((n) => n.toFixed(4)).join("_");
-  return `picture/${openId}/${slide.id}/${kind}?v=${crop}`;
+  const covered = state.settings.hide_speaker && slide.speakers.length ? "/covered" : "";
+  return `picture/${openId}/${slide.id}/${kind}${covered}?v=${crop}`;
 };
 const videoLink = (j, time) => (j.video_id ? `https://www.youtube.com/watch?v=${encodeURIComponent(j.video_id)}&t=${Math.floor(time)}s` : null);
 
@@ -202,7 +203,7 @@ function drawWork() {
 
   $("tools").hidden = !reviewing;
   $("tools").inert = running;
-  when("grid", [openId, reviewing, j.crop, state.slides.map((s) => s.id)], drawGrid);
+  when("grid", [openId, reviewing, j.crop, state.settings.hide_speaker, state.slides.map((s) => s.id)], drawGrid);
   drawChoice();
   if (viewing) drawViewer();
 }

@@ -32,6 +32,8 @@ xattr -dr com.apple.quarantine /Applications/VideoToSlide.app
    - **Kırp**, ekranda slaydın yanında konuşmacı ya da çerçeve varsa yalnızca slaydı bırakır. Eğik çekilmiş perdeyi de düzeltir.
    - **Bu andaki kareyi ekle**, atlanan bir slaydı verdiğin zamandan alır.
 
+Zoom kayıtlarındaki gibi köşede sürekli konuşmacı görünüyorsa **Ayarlar → Konuşmacı resmini kapat** seçeneğini aç. Konuşmacının üstüne desen gelir, slaydın kalanı değişmez. Başta kapalıdır. Bitmiş bir videoda da açıp kapatabilirsin, sonra **PDF'i güncelle**'ye bas.
+
 Çok fazla ya da çok az slayt çıkarsa **Ayarlar → Slayt ayırma** seçeneğini değiştirip **Slaytları yeniden bul**'a bas. Video yeniden indirilmez.
 
 ## Nasıl çalışır?

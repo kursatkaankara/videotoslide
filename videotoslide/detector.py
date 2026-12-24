@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from . import speaker
 from .video import Cancelled, VideoInfo, fit_size, iter_samples
 
 STEP = 0.5  # seconds between samples
@@ -56,6 +57,7 @@ class Slide:
     end: float
     picks: list[float]  # times whose median gives a clean picture
     is_slide: bool = True
+    speakers: list[speaker.Box] = field(default_factory=list)  # windows that show the lecturer
 
 
 @dataclass
@@ -148,26 +150,38 @@ def detect(
         progress(0.93)
 
         backdrop = _backdrop(masks, store, spans)
+        shows: list[tuple[int, int]] = []  # the spans with slides
 
         def stretches() -> Iterator[_Stretch]:
             for n, (first, last) in enumerate(spans):
                 if cancelled():
                     raise Cancelled
                 progress(0.93 + 0.06 * n / len(spans))
-                yield _stretch(frames, masks, store, backdrop, first, last)
+                s = _stretch(frames, masks, store, backdrop, first, last)
+                if s.is_slide:
+                    shows.append((first, last))
+                yield s
 
         kept, clean = _merge(stretches(), options)
         if clean < 0.1:
             # A camera filming the screen: nothing looks like a clean slide, so
             # that verdict is useless here and everything is treated alike.
             kept, _ = _merge((_as_slide(s) for s in stretches()), options)
+            shows = spans
         kept = _drop_repeats(kept, options)
+        windows = speaker.find(frames, shows, lambda i: store.median([i]))
         progress(1.0)
     finally:
         store.close()
 
     return [
-        Slide(s.first * step, (s.last + 1) * step, [i * step for i in s.picks], s.is_slide)
+        Slide(
+            s.first * step,
+            (s.last + 1) * step,
+            [i * step for i in s.picks],
+            s.is_slide,
+            [w.box for w in windows if s.is_slide and w.shown(s.image, speaker.rates(frames, s.picks))],
+        )
         for s in kept
     ]
 

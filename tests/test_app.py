@@ -3,6 +3,8 @@ import time
 import urllib.error
 import urllib.request
 
+import cv2
+import numpy as np
 import pytest
 from pypdf import PdfReader
 
@@ -68,6 +70,45 @@ def test_from_video_to_pdf_and_review(client, manager, home):
     client("remove", {"job": job_id})
     assert not job.folder.exists()
     assert pdf.exists()
+
+
+def test_covering_the_lecturer_is_a_choice(client, manager, home):
+    """Off at first; switching it changes the pictures and the PDF, not the slides."""
+
+    def corner(picture: bytes) -> np.ndarray:
+        image = cv2.imdecode(np.frombuffer(picture, np.uint8), cv2.IMREAD_COLOR)
+        assert image.shape[:2] == (720, 1280)
+        return image[540:680, 960:1240].astype(int)
+
+    def page_corner() -> np.ndarray:
+        return corner(PdfReader(job.pdf_path).pages[0].images[0].data)
+
+    (job_id,) = client("add_files", {})["ids"]
+    job = finish(manager.get(job_id))
+    state = client(f"state/{job_id}")
+    assert state["settings"]["hide_speaker"] is False
+    first = state["slides"][0]
+    assert [bool(s["speakers"]) for s in state["slides"] if s["is_slide"]] == [True] * 3
+    plain = corner(client(f"picture/{job_id}/{first['id']}/full"))
+    covered = corner(client(f"picture/{job_id}/{first['id']}/full/covered"))
+    assert np.abs(plain - covered).mean() > 20
+    assert np.abs(page_corner() - plain).mean() < 3
+
+    client("settings", {"hide_speaker": True})
+    assert Settings.load().hide_speaker
+    added = client("add_frame", {"job": job_id, "time": "0:14"})
+    assert added["speakers"] == first["speakers"]
+    assert client(f"state/{job_id}")["jobs"][0]["dirty"]
+    client("save", {"job": job_id})
+    finish(job)
+    assert np.abs(page_corner() - covered).mean() < 3
+    assert not job.dirty
+
+    client("settings", {"hide_speaker": False})
+    assert job.dirty
+    client("save", {"job": job_id})
+    finish(job)
+    assert np.abs(page_corner() - plain).mean() < 3
 
 
 def test_existing_files_are_not_overwritten(manager, lecture_file, home):

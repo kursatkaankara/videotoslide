@@ -19,6 +19,7 @@ class Settings:
     keep_builds: bool = False
     sensitivity: int = 1
     searchable: bool = True
+    hide_speaker: bool = False
     cookies: str = ""
 
     def __post_init__(self) -> None:
@@ -31,6 +32,7 @@ class Settings:
             "cookies": BROWSERS,
             "keep_builds": (True, False),
             "searchable": (True, False),
+            "hide_speaker": (True, False),
         }
         for name, value in values.items():
             if name == "output_dir" and Path(str(value)).is_dir():
